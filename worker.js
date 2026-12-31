@@ -254,8 +254,10 @@ async function notifyScheduleChanged(env,date,hash) {
 
 async function storeDaily(env, parsed, checkedAt, hash) {
   const existing=await env.DB.prepare("SELECT status, schedule_json, source_hash, source_updated_at, checked_at FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
+  const changed=!!(parsed.status==="published" && existing && existing.status==="published" && existing.source_hash && existing.source_hash!==hash);
+  const previousQueues=existing?.schedule_json ? JSON.parse(existing.schedule_json) : {};
+  const changedQueues=changed ? QUEUES.filter(q=>JSON.stringify(previousQueues[q]||[])!==JSON.stringify(parsed.queues[q]||[])) : [];
   if(parsed.status==="published") {
-    const changed=!!(existing && existing.status==="published" && existing.source_hash && existing.source_hash!==hash);
     await env.DB.prepare(`INSERT INTO daily_schedules
       (schedule_date,status,checked_at,source_updated_at,source_hash,schedule_json,reason)
       VALUES(?,?,?,?,?,?,NULL)
@@ -274,11 +276,11 @@ async function storeDaily(env, parsed, checkedAt, hash) {
     // A transient malformed response must not erase the last verified schedule.
     await env.DB.prepare("UPDATE daily_schedules SET checked_at=? WHERE schedule_date=?").bind(checkedAt,parsed.date).run();
   }
-  if(parsed.status==="published" && existing?.status==="published" && existing.source_hash && existing.source_hash!==hash) await notifyScheduleChanged(env,parsed.date,hash);
+  if(changed) await notifyScheduleChanged(env,parsed.date,hash);
   const final=await env.DB.prepare("SELECT status, checked_at, source_updated_at, source_hash, schedule_json, reason FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   return { date:parsed.date, status:final.status, checkedAt:final.checked_at,
-    sourceUpdatedAt:final.source_updated_at, changed:!!(final.source_hash && final.source_hash!==hash),
-    reason:final.reason || null };
+    sourceUpdatedAt:final.source_updated_at, changed,
+    changedQueues, reason:final.reason || null };
 }
 async function checkDate(env,date) {
   const checkedAt=new Date().toISOString();
