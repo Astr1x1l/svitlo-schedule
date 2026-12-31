@@ -66,74 +66,44 @@ def fetch_html(day: dt.date) -> str:
     return html
 
 
-def cloudflare_request(url: str, method: str = "GET", body: bytes | None = None) -> tuple[int, str]:
-    """Call our Worker directly (never through the POE proxy) using curl."""
-    args = [
-        "curl",
-        "--silent",
-        "--show-error",
-        "--noproxy", "*",
-        "--max-time", "35",
-        "--write-out", "\n__SVITLO_HTTP_STATUS__:%{http_code}",
-        "--request", method,
-        url,
-        "--header", "Accept: application/json",
-        "--header", "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
-    ]
-    if body is not None:
-        args.extend([
-            "--header", "Content-Type: application/json; charset=utf-8",
-            "--header", f"Authorization: Bearer {TOKEN}",
-            "--data-binary", "@-",
-        ])
-
-    result = subprocess.run(
-        args,
-        input=body,
-        capture_output=True,
-        text=False,
-        env=os.environ.copy(),
-        timeout=45,
-        check=False,
-    )
-    if result.returncode != 0:
-        detail = result.stderr.decode("utf-8", errors="replace").strip()
-        raise RuntimeError(f"CLOUDFLARE_CURL_FAILED: {detail or result.returncode}")
-
-    marker = b"\n__SVITLO_HTTP_STATUS__:"
-    if marker not in result.stdout:
-        raise RuntimeError("CLOUDFLARE_DIAGNOSTIC_FAILED: HTTP status marker missing")
-
-    raw, status_bytes = result.stdout.rsplit(marker, 1)
-    status = int(status_bytes.strip() or b"0")
-    return status, raw.decode("utf-8", errors="replace")
-
-
 def import_html(day: dt.date, html: str) -> dict:
-    # First test the public health endpoint from the same GitHub runner.
-    health_status, health_body = cloudflare_request(f"{API_BASE}/api/health")
-    print(
-        f"CLOUDFLARE_HEALTH status={health_status} body={' '.join(health_body.split())[:500]}",
-        flush=True,
-    )
-    if not 200 <= health_status < 300:
-        raise RuntimeError(f"CLOUDFLARE_HEALTH_HTTP_{health_status}: {' '.join(health_body.split())[:800]}")
-
     body = json.dumps(
         {"date": day.isoformat(), "html": html},
         ensure_ascii=False,
         separators=(",", ":"),
     ).encode("utf-8")
 
-    status, raw = cloudflare_request(f"{API_BASE}/api/import", method="POST", body=body)
-    excerpt = " ".join(raw.split())[:1000]
-    if not 200 <= status < 300:
-        raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{status}: {excerpt}")
+    request = urllib.request.Request(
+        f"{API_BASE}/api/import",
+        data=body,
+        headers={
+            "Content-Type": "application/json; charset=utf-8",
+            "Authorization": f"Bearer {TOKEN}",
+        },
+        method="POST",
+    )
+
+    try:
+        # The proxy is required for poe.pl.ua only. Bypass it for our
+        # Cloudflare Worker import request to avoid proxy-IP edge blocking.
+        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct_opener.open(request, timeout=35) as response:
+            status = response.status
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        excerpt = " ".join(raw.split())[:1000]
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{exc.code}: {excerpt}") from None
+    except Exception as exc:
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_CONNECTION_FAILED: {type(exc).__name__}: {exc}") from None
 
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
         raise RuntimeError(f"CLOUDFLARE_IMPORT_INVALID_JSON: HTTP {status}; body={raw[:500]!r}") from None
+
+    if not 200 <= status < 300:
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{status}: {data}")
 
     print(
         f"CLOUDFLARE_IMPORT_OK date={day.isoformat()} status={status} response={json.dumps(data, ensure_ascii=False)}",
@@ -153,10 +123,21 @@ def main() -> int:
             result = import_html(day, html)
             if result.get("ok") is False:
                 print(
-                    f"CLOUDFLARE_IMPORT_NOT_PUBLISHED date={day.isoformat()} response={json.dumps(result, ensure_ascii=False)}",
+                    f"SCHEDULE_NOT_PUBLISHED date={day.isoformat()} response={json.dumps(result, ensure_ascii=False)}",
                     flush=True,
                 )
         except Exception as exc:
+            # POE may temporarily return 522 for the next day or may not have
+            # published tomorrow's schedule yet. Do not fail a successful
+            # today's refresh because of that; keep the existing D1 data.
+            if offset == 1:
+                print(
+                    f"TOMORROW_UNAVAILABLE date={day.isoformat()} detail={type(exc).__name__}: {exc}; "
+                    "skipped without changing the stored schedule",
+                    flush=True,
+                )
+                continue
+
             print(f"FAILED date={day.isoformat()} stage_detail={exc}", file=sys.stderr, flush=True)
             failed = True
 
