@@ -245,19 +245,32 @@ function minutesOf(periods) {
     return sum + Math.max(0, end-start);
   }, 0);
 }
-function durationLabel(minutes) {
-  const hours = Math.floor(Math.abs(minutes)/60), mins = Math.abs(minutes)%60;
-  if (hours && mins) return hours+" ч "+mins+" мин";
-  if (hours) return hours+" ч";
-  return mins+" мин";
+function periodMinutes(p) {
+  return {
+    start: Number(p.start.slice(0,2))*60 + Number(p.start.slice(3)),
+    end: p.end === "24:00" ? 1440 : Number(p.end.slice(0,2))*60 + Number(p.end.slice(3))
+  };
+}
+function clockLabel(value) {
+  if (value === 1440) return "24:00";
+  return String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0");
+}
+function changedPeriods(oldPeriods, newPeriods) {
+  const oldList = oldPeriods || [], newList = newPeriods || [];
+  const same = (a,b) => a.start === b.start && a.end === b.end;
+  const oldChanged = oldList.filter(a => !newList.some(b => same(a,b)));
+  const newChanged = newList.filter(b => !oldList.some(a => same(a,b)));
+  return { oldChanged, newChanged };
 }
 function queueChangeText(oldPeriods, newPeriods) {
-  const before = minutesOf(oldPeriods), after = minutesOf(newPeriods), delta = after-before;
-  const oldText = (oldPeriods||[]).map(p=>p.start+"–"+p.end).join(", ") || "нет";
-  const newText = (newPeriods||[]).map(p=>p.start+"–"+p.end).join(", ") || "нет";
-  const summary = delta > 0 ? "Отключения суммарно дольше на "+durationLabel(delta)
-    : delta < 0 ? "Отключения суммарно короче на "+durationLabel(delta)
-    : "Изменилось время периодов отключения";
+  const {oldChanged,newChanged} = changedPeriods(oldPeriods,newPeriods);
+  const before = minutesOf(oldChanged), after = minutesOf(newChanged), delta = after-before;
+  const oldText = oldChanged.map(p=>p.start+"–"+p.end).join(", ") || "без изменений";
+  const newText = newChanged.map(p=>p.start+"–"+p.end).join(", ") || "без изменений";
+  let summary;
+  if (delta > 0) summary = "Отключения увеличились на "+durationLabel(delta);
+  else if (delta < 0) summary = "Отключения сократились на "+durationLabel(delta);
+  else summary = "Изменилось время отключения";
   return summary+". Было: "+oldText+". Стало: "+newText+".";
 }
 async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
