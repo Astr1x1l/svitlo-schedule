@@ -1,0 +1,11 @@
+{
+  "name": "Світло — контроль отключений",
+  "short_name": "Світло",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101318",
+  "theme_color": "#101318",
+  "lang": "ru",
+  "description": "Минималистичный график отключений электроэнергии Полтаваобленерго"
+}
