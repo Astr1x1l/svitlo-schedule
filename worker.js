@@ -140,9 +140,112 @@ async function probePoe(date) {
   return { page, endpoint };
 }
 
+
+const b64u = (bytes) => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const unb64u = (s) => Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")+"===".slice((s.length+3)%4)),c=>c.charCodeAt(0));
+const enc = new TextEncoder();
+async function pushInit(env) {
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_subscriptions (endpoint TEXT PRIMARY KEY, queue TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL, settings_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_events (event_key TEXT PRIMARY KEY, created_at TEXT NOT NULL)").run();
+  await env.DB.prepare("CREATE TABLE IF NOT EXISTS push_config (config_key TEXT PRIMARY KEY, config_value TEXT NOT NULL)").run();
+}
+async function vapidPublic(env) {
+  await pushInit(env);
+  const row=await env.DB.prepare("SELECT config_value FROM push_config WHERE config_key='vapid_public'").first();
+  return row?.config_value || null;
+}
+async function hkdf(ikm,salt,info,length) {
+  const key=await crypto.subtle.importKey("raw",ikm,"HKDF",false,["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt,info},key,length*8));
+}
+async function sendWebPush(env,sub,payload) {
+  const privateKey=env.VAPID_PRIVATE_KEY;
+  const publicKey=await vapidPublic(env);
+  if(!privateKey||!publicKey) throw new Error("VAPID_NOT_CONFIGURED");
+  const endpoint=new URL(sub.endpoint);
+  const now=Math.floor(Date.now()/1000);
+  const jwtHead=b64u(enc.encode(JSON.stringify({typ:"JWT",alg:"ES256"})));
+  const jwtBody=b64u(enc.encode(JSON.stringify({aud:endpoint.origin,exp:now+43200,sub:"mailto:svitlo.notifications@example.com"})));
+  const signingInput=jwtHead+"."+jwtBody;
+  const pkcs8=unb64u(privateKey);
+  const signingKey=await crypto.subtle.importKey("pkcs8",pkcs8,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+  const sig=await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},signingKey,enc.encode(signingInput));
+  const authJwt=signingInput+"."+b64u(sig);
+  const ua=unb64u(sub.p256dh), auth=unb64u(sub.auth);
+  const serverPair=await crypto.subtle.generateKey({name:"ECDH",namedCurve:"P-256"},true,["deriveBits"]);
+  const serverPub=new Uint8Array(await crypto.subtle.exportKey("raw",serverPair.publicKey));
+  const uaKey=await crypto.subtle.importKey("raw",ua,{name:"ECDH",namedCurve:"P-256"},false,[]);
+  const shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:uaKey},serverPair.privateKey,256));
+  const authPrk=await hkdf(shared,auth,enc.encode(""),32);
+  const keyInfo=new Uint8Array([...enc.encode("WebPush: info\0"),...ua,...serverPub]);
+  const ikm=await hkdf(shared,auth, keyInfo,32);
+  const salt=crypto.getRandomValues(new Uint8Array(16));
+  const prk=await hkdf(ikm,salt,enc.encode(""),32);
+  const cek=await hkdf(prk,new Uint8Array(0),enc.encode("Content-Encoding: aes128gcm\0"),16);
+  const nonce=await hkdf(prk,new Uint8Array(0),enc.encode("Content-Encoding: nonce\0"),12);
+  const aes=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
+  const plain=new Uint8Array([...enc.encode(JSON.stringify(payload)),2]);
+  const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},aes,plain));
+  const header=new Uint8Array(16+4+1+serverPub.length);
+  header.set(salt,0); new DataView(header.buffer).setUint32(16,4096); header[20]=serverPub.length; header.set(serverPub,21);
+  const body=new Uint8Array([...header,...cipher]);
+  const response=await fetch(sub.endpoint,{method:"POST",headers:{
+    "Authorization":"vapid t="+authJwt+", k="+publicKey,
+    "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"86400"
+  },body});
+  if(response.status===404||response.status===410) {
+    await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(sub.endpoint).run();
+  } else if(!response.ok) throw new Error("PUSH_HTTP_"+response.status);
+}
+async function sendToQueue(env,queue,payload,setting) {
+  const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions WHERE queue=?").bind(queue).all();
+  for(const row of rows.results||[]) {
+    let settings={}; try{settings=JSON.parse(row.settings_json||"{}")}catch{}
+    if(settings.enabled===false || settings[setting]===false) continue;
+    try{await sendWebPush(env,row,payload)}catch(e){console.log("push failed",String(e))}
+  }
+}
+async function processNotifications(env) {
+  await pushInit(env);
+  const now=new Date(), today=dateParts(now).iso, minuteNow=Number(new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now).replace(":",""));
+  for(const date of [today,addDaysISO(today,1)]) {
+    const row=await env.DB.prepare("SELECT status,schedule_json,source_hash FROM daily_schedules WHERE schedule_date=?").bind(date).first();
+    if(!row||row.status!=="published"||!row.schedule_json) continue;
+    const queues=JSON.parse(row.schedule_json);
+    for(const [queue,periods] of Object.entries(queues)) {
+      for(const p of periods) {
+        const start=Number(p.start.slice(0,2))*60+Number(p.start.slice(3));
+        const end=p.end==="24:00"?1440:Number(p.end.slice(0,2))*60+Number(p.end.slice(3));
+        for(const event of [{at:start-30,type:"off",setting:"off30",label:"Вимкнення світла через 30 хвилин"},{at:end-30,type:"on",setting:"on30",label:"Увімкнення світла через 30 хвилин"}]) {
+          if(event.at<0||event.at>=1440||event.at!==minuteNow) continue;
+          const key=date+"|"+queue+"|"+event.type+"|"+event.at+"|"+row.source_hash;
+          const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
+          if(seen) continue;
+          await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
+          await sendToQueue(env,queue,{title:"Світло",body:event.label+" · "+queue,tag:key,url:"/"},event.setting);
+        }
+      }
+    }
+  }
+}
+async function notifyScheduleChanged(env,date,hash) {
+  await pushInit(env);
+  const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions").all();
+  for(const sub of rows.results||[]) {
+    let settings={};try{settings=JSON.parse(sub.settings_json||"{}")}catch{}
+    if(settings.enabled===false||settings.changed===false)continue;
+    const key="changed|"+date+"|"+hash+"|"+sub.endpoint;
+    const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
+    if(seen)continue;
+    await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
+    try{await sendWebPush(env,sub,{title:"Світло: графік оновлено",body:"Графік на "+date+" змінився · черга "+sub.queue,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+  }
+}
+
 async function storeDaily(env, parsed, checkedAt, hash) {
   const existing=await env.DB.prepare("SELECT status, schedule_json, source_hash, source_updated_at, checked_at FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   if(parsed.status==="published") {
+    const changed=!!(existing && existing.status==="published" && existing.source_hash && existing.source_hash!==hash);
     await env.DB.prepare(`INSERT INTO daily_schedules
       (schedule_date,status,checked_at,source_updated_at,source_hash,schedule_json,reason)
       VALUES(?,?,?,?,?,?,NULL)
@@ -161,6 +264,7 @@ async function storeDaily(env, parsed, checkedAt, hash) {
     // A transient malformed response must not erase the last verified schedule.
     await env.DB.prepare("UPDATE daily_schedules SET checked_at=? WHERE schedule_date=?").bind(checkedAt,parsed.date).run();
   }
+  if(parsed.status==="published" && existing?.status==="published" && existing.source_hash && existing.source_hash!==hash) await notifyScheduleChanged(env,parsed.date,hash);
   const final=await env.DB.prepare("SELECT status, checked_at, source_updated_at, source_hash, schedule_json, reason FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   return { date:parsed.date, status:final.status, checkedAt:final.checked_at,
     sourceUpdatedAt:final.source_updated_at, changed:!!(final.source_hash && final.source_hash!==hash),
@@ -199,7 +303,7 @@ function json(data,status=200) {
   return new Response(JSON.stringify(data,null,2),{status,headers:cors({"content-type":"application/json; charset=utf-8"})});
 }
 export default {
-  async scheduled(_event,env,ctx) { /* Schedule is fetched by GitHub Actions; keep Worker cron inert. */ },
+  async scheduled(_event,env,ctx) { ctx.waitUntil(processNotifications(env)); },
   async fetch(request,env) {
     const url=new URL(request.url);
     if(request.method==="OPTIONS") return new Response(null,{headers:cors()});
@@ -217,6 +321,26 @@ export default {
         endpointUrl: OFFICIAL_ENDPOINT,
         ...result
       }, internet.ok || result.page.ok || result.endpoint.ok ? 200 : 502);
+    }
+
+    if(url.pathname==="/api/push/vapid-public" && request.method==="GET") {
+      const key=await vapidPublic(env);
+      return key?json({publicKey:key}):json({error:"push_not_configured"},503);
+    }
+    if(url.pathname==="/api/push/subscribe" && request.method==="POST") {
+      await pushInit(env);
+      const body=await request.json().catch(()=>null);
+      const sub=body?.subscription, queue=body?.queue, settings=body?.settings||{};
+      if(!sub?.endpoint||!sub?.keys?.p256dh||!sub?.keys?.auth||!QUEUES.includes(queue)) return json({error:"invalid_subscription"},400);
+      await env.DB.prepare("INSERT INTO push_subscriptions(endpoint,queue,p256dh,auth,settings_json,created_at) VALUES(?,?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET queue=excluded.queue,p256dh=excluded.p256dh,auth=excluded.auth,settings_json=excluded.settings_json")
+        .bind(sub.endpoint,queue,sub.keys.p256dh,sub.keys.auth,JSON.stringify(settings),new Date().toISOString()).run();
+      return json({ok:true});
+    }
+    if(url.pathname==="/api/push/unsubscribe" && request.method==="POST") {
+      await pushInit(env);
+      const body=await request.json().catch(()=>null);
+      if(body?.endpoint) await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(body.endpoint).run();
+      return json({ok:true});
     }
     if(url.pathname==="/api/import" && request.method==="POST") {
       const auth=request.headers.get("authorization") || "";
