@@ -218,7 +218,9 @@ async function sendToQueue(env,queue,payload,setting) {
 async function processNotifications(env) {
   await pushInit(env);
   const now=new Date(), today=dateParts(now).iso, clockNow=new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now).split(":"), minuteNow=Number(clockNow[0])*60+Number(clockNow[1]);
-  for(const date of [today,addDaysISO(today,1)]) {
+  // Timed reminders are only valid for the current Kyiv calendar date.
+  // Tomorrow's schedule may be loaded in advance, but must never trigger notifications today.
+  for(const date of [today]) {
     const row=await env.DB.prepare("SELECT status,schedule_json,source_hash FROM daily_schedules WHERE schedule_date=?").bind(date).first();
     if(!row||row.status!=="published"||!row.schedule_json) continue;
     const queues=JSON.parse(row.schedule_json);
