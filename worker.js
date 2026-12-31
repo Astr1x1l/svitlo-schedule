@@ -314,11 +314,20 @@ async function storeDaily(env, parsed, checkedAt, hash) {
     // A transient malformed response must not erase the last verified schedule.
     await env.DB.prepare("UPDATE daily_schedules SET checked_at=? WHERE schedule_date=?").bind(checkedAt,parsed.date).run();
   }
-  if(changed) await notifyScheduleChanged(env,parsed.date,hash,changedQueues,previousQueues,parsed.queues);
+  let notificationWarning = null;
+  if(changed) {
+    try {
+      await notifyScheduleChanged(env,parsed.date,hash,changedQueues,previousQueues,parsed.queues);
+    } catch(error) {
+      // Schedule persistence must not fail because a best-effort push notification failed.
+      notificationWarning = String(error).slice(0,500);
+      console.log("schedule_change_notification_failed date="+parsed.date+" detail="+notificationWarning);
+    }
+  }
   const final=await env.DB.prepare("SELECT status, checked_at, source_updated_at, source_hash, schedule_json, reason FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   return { date:parsed.date, status:final.status, checkedAt:final.checked_at,
     sourceUpdatedAt:final.source_updated_at, changed,
-    changedQueues, reason:final.reason || null };
+    changedQueues, reason:final.reason || null, notificationWarning };
 }
 async function checkDate(env,date) {
   const checkedAt=new Date().toISOString();
