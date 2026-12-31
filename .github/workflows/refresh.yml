@@ -2,7 +2,7 @@ name: Refresh Svitlo schedules
 
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
 permissions:
@@ -19,12 +19,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+
       - name: Set up Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: "3.12"
+
       - name: Fetch POE schedules and import into Cloudflare
         env:
           SVITLO_API_URL: ${{ vars.SVITLO_API_URL }}
           SVITLO_IMPORT_TOKEN: ${{ secrets.SVITLO_IMPORT_TOKEN }}
+          HTTPS_PROXY: ${{ secrets.POE_PROXY_URL }}
+          HTTP_PROXY: ${{ secrets.POE_PROXY_URL }}
         run: python scripts/refresh.py
