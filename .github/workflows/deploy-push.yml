@@ -37,6 +37,24 @@ jobs:
           echo "database_id=$db_id" >> "$GITHUB_OUTPUT"
       - name: Install Wrangler
         run: npm install --global wrangler
+      - name: Create deployment configuration
+        env:
+          ACCOUNT_ID: ${{ steps.cloudflare.outputs.account_id }}
+          DATABASE_ID: ${{ steps.cloudflare.outputs.database_id }}
+        run: |
+          cat > wrangler.toml <<EOF
+          name = "svitlo-api"
+          main = "worker.js"
+          compatibility_date = "2026-12-31"
+          account_id = "$ACCOUNT_ID"
+          workers_dev = true
+          [[d1_databases]]
+          binding = "DB"
+          database_name = "svitlo-db"
+          database_id = "$DATABASE_ID"
+          [triggers]
+          crons = ["* * * * *"]
+          EOF
       - name: Generate VAPID keys only if not provisioned
         env:
           API_URL: https://svitlo-api.dyachenko-yaros.workers.dev
@@ -58,26 +76,8 @@ jobs:
           NODE
             source /tmp/vapid.env
             printf '%s' "$VAPID_PRIVATE_KEY" | wrangler secret put VAPID_PRIVATE_KEY --name svitlo-api
-            npx --yes wrangler d1 execute svitlo-db --remote --command "CREATE TABLE IF NOT EXISTS push_config (config_key TEXT PRIMARY KEY, config_value TEXT NOT NULL); INSERT OR REPLACE INTO push_config(config_key,config_value) VALUES('vapid_public','$VAPID_PUBLIC_KEY');"
+            wrangler d1 execute svitlo-db --remote --command "CREATE TABLE IF NOT EXISTS push_config (config_key TEXT PRIMARY KEY, config_value TEXT NOT NULL); INSERT OR REPLACE INTO push_config(config_key,config_value) VALUES('vapid_public','$VAPID_PUBLIC_KEY');"
           fi
-      - name: Create deployment configuration
-        env:
-          ACCOUNT_ID: ${{ steps.cloudflare.outputs.account_id }}
-          DATABASE_ID: ${{ steps.cloudflare.outputs.database_id }}
-        run: |
-          cat > wrangler.toml <<EOF
-          name = "svitlo-api"
-          main = "worker.js"
-          compatibility_date = "2026-12-31"
-          account_id = "$ACCOUNT_ID"
-          workers_dev = true
-          [[d1_databases]]
-          binding = "DB"
-          database_name = "svitlo-db"
-          database_id = "$DATABASE_ID"
-          [triggers]
-          crons = ["* * * * *"]
-          EOF
       - name: Deploy Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
