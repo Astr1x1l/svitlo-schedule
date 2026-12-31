@@ -348,7 +348,7 @@ export default {
     }
     if(url.pathname==="/api/push/test" && request.method==="POST") {
       const auth=request.headers.get("authorization")||"";
-      if(!env.IMPORT_TOKEN || auth!==\`Bearer \${env.IMPORT_TOKEN}\`) return json({ok:false,error:"unauthorized"},401);
+      if(!env.IMPORT_TOKEN || auth!==`Bearer ${env.IMPORT_TOKEN}`) return json({ok:false,error:"unauthorized"},401);
       await pushInit(env);
       const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions").all();
       let sent=0,failed=0,skipped=0;
