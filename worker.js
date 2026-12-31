@@ -154,9 +154,19 @@ async function vapidPublic(env) {
   const row=await env.DB.prepare("SELECT config_value FROM push_config WHERE config_key='vapid_public'").first();
   return row?.config_value || null;
 }
-async function hkdf(ikm,salt,info,length) {
-  const key=await crypto.subtle.importKey("raw",ikm,"HKDF",false,["deriveBits"]);
-  return new Uint8Array(await crypto.subtle.deriveBits({name:"HKDF",hash:"SHA-256",salt,info},key,length*8));
+async function hkdfExtract(salt,ikm) {
+  const key=await crypto.subtle.importKey("raw",salt,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC",key,ikm));
+}
+async function hkdfExpand(prk,info,length) {
+  const key=await crypto.subtle.importKey("raw",prk,{name:"HMAC",hash:"SHA-256"},false,["sign"]);
+  let previous=new Uint8Array(0),out=new Uint8Array(0),counter=1;
+  while(out.length<length) {
+    const input=new Uint8Array([...previous,...info,counter++]);
+    previous=new Uint8Array(await crypto.subtle.sign("HMAC",key,input));
+    out=new Uint8Array([...out,...previous]);
+  }
+  return out.slice(0,length);
 }
 async function sendWebPush(env,sub,payload) {
   const privateKey=env.VAPID_PRIVATE_KEY;
@@ -176,13 +186,13 @@ async function sendWebPush(env,sub,payload) {
   const serverPub=new Uint8Array(await crypto.subtle.exportKey("raw",serverPair.publicKey));
   const uaKey=await crypto.subtle.importKey("raw",ua,{name:"ECDH",namedCurve:"P-256"},false,[]);
   const shared=new Uint8Array(await crypto.subtle.deriveBits({name:"ECDH",public:uaKey},serverPair.privateKey,256));
-  const authPrk=await hkdf(shared,auth,enc.encode(""),32);
+  const authPrk=await hkdfExtract(auth,shared);
   const keyInfo=new Uint8Array([...enc.encode("WebPush: info\0"),...ua,...serverPub]);
-  const ikm=await hkdf(shared,auth, keyInfo,32);
+  const ikm=await hkdfExpand(authPrk,keyInfo,32);
   const salt=crypto.getRandomValues(new Uint8Array(16));
-  const prk=await hkdf(ikm,salt,enc.encode(""),32);
-  const cek=await hkdf(prk,new Uint8Array(0),enc.encode("Content-Encoding: aes128gcm\0"),16);
-  const nonce=await hkdf(prk,new Uint8Array(0),enc.encode("Content-Encoding: nonce\0"),12);
+  const prk=await hkdfExtract(salt,ikm);
+  const cek=await hkdfExpand(prk,enc.encode("Content-Encoding: aes128gcm\0"),16);
+  const nonce=await hkdfExpand(prk,enc.encode("Content-Encoding: nonce\0"),12);
   const aes=await crypto.subtle.importKey("raw",cek,{name:"AES-GCM"},false,["encrypt"]);
   const plain=new Uint8Array([...enc.encode(JSON.stringify(payload)),2]);
   const cipher=new Uint8Array(await crypto.subtle.encrypt({name:"AES-GCM",iv:nonce,tagLength:128},aes,plain));
@@ -207,7 +217,7 @@ async function sendToQueue(env,queue,payload,setting) {
 }
 async function processNotifications(env) {
   await pushInit(env);
-  const now=new Date(), today=dateParts(now).iso, minuteNow=Number(new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now).replace(":",""));
+  const now=new Date(), today=dateParts(now).iso, clockNow=new Intl.DateTimeFormat("en-GB",{timeZone:TZ,hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(now).split(":"), minuteNow=Number(clockNow[0])*60+Number(clockNow[1]);
   for(const date of [today,addDaysISO(today,1)]) {
     const row=await env.DB.prepare("SELECT status,schedule_json,source_hash FROM daily_schedules WHERE schedule_date=?").bind(date).first();
     if(!row||row.status!=="published"||!row.schedule_json) continue;
