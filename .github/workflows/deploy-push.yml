@@ -3,7 +3,7 @@ name: Deploy Svitlo push backend
 on:
   workflow_dispatch:
   push:
-    branches: [feature/web-push-notifications]
+    branches: [main]
     paths:
       - "worker.js"
       - ".github/workflows/deploy-push.yml"
