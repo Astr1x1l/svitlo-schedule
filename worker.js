@@ -264,6 +264,13 @@ function changedPeriods(oldPeriods, newPeriods) {
   const newChanged = newList.filter(b => !oldList.some(a => same(a,b)));
   return { oldChanged, newChanged };
 }
+function durationLabel(minutes) {
+  const total = Math.abs(Number(minutes) || 0);
+  const hours = Math.floor(total / 60), mins = total % 60;
+  if (hours && mins) return hours + " год " + mins + " хв";
+  if (hours) return hours + " год";
+  return mins + " хв";
+}
 function queueChangeText(oldPeriods, newPeriods) {
   const {oldChanged,newChanged} = changedPeriods(oldPeriods,newPeriods);
   const before = minutesOf(oldChanged), after = minutesOf(newChanged), delta = after-before;
