@@ -1,0 +1,22 @@
+name: Send Svitlo push test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Send test notification to subscribed devices
+        env:
+          SVITLO_IMPORT_TOKEN: ${{ secrets.SVITLO_IMPORT_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$SVITLO_IMPORT_TOKEN" || { echo "SVITLO_IMPORT_TOKEN secret is missing"; exit 1; }
+          curl -fsS -X POST "https://svitlo-api.dyachenko-yaros.workers.dev/api/push/test" \
+            -H "Authorization: Bearer $SVITLO_IMPORT_TOKEN" \
+            -H "Content-Type: application/json" | tee /tmp/result.json
+          jq -e '.ok == true' /tmp/result.json >/dev/null
