@@ -99,9 +99,10 @@ def import_html(day: dt.date, html: str) -> dict:
     )
 
     try:
-        # Route the Worker request through the same configured proxy.
-        # GitHub-hosted runner IPs may be blocked by Cloudflare security.
-        with proxy_opener().open(request, timeout=35) as response:
+        # Do not send the Worker import through the POE proxy.
+        # Cloudflare blocks requests arriving from this proxy with HTTP 403/1010.
+        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct_opener.open(request, timeout=35) as response:
             status = response.status
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
