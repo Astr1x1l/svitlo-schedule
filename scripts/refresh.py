@@ -84,7 +84,10 @@ def import_html(day: dt.date, html: str) -> dict:
     )
 
     try:
-        with urllib.request.urlopen(request, timeout=35) as response:
+        # The proxy is required for poe.pl.ua only. Bypass it for our
+        # Cloudflare Worker import request to avoid proxy-IP edge blocking.
+        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with direct_opener.open(request, timeout=35) as response:
             status = response.status
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
