@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#101318"><meta name="description" content="Графік відключень електроенергії Полтаваобленерго">
 <title>Світло — графік електроенергії</title>
-<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/icon.svg" type="image/svg+xml"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Світло"><link rel="stylesheet" href="styles.css?v=6">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icons/icon.svg" type="image/svg+xml"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Світло"><link rel="stylesheet" href="styles.css?v=7">
 </head>
 <body><main class="app">
 <header class="topbar"><a class="brand" href="#" aria-label="Світло, головна"><span class="brand-mark">ϟ</span><span>світло</span></a><button class="icon-btn" id="settingsBtn" aria-label="Налаштування" title="Налаштування">⚙</button></header>
@@ -16,7 +16,7 @@
 <div class="section-heading schedule-heading"><h2 id="tomorrowHeading">Графік на завтра</h2></div><div class="day-intervals" id="tomorrowIntervals"><div class="no-periods">Графік на завтра ще не опубліковано.</div></div>
 <p class="disclaimer">Графік є плановим. Фактичне увімкнення може відрізнятися. Після останнього оприлюдненого періоду прогноз не будується.</p>
 </section>
-<section class="screen" id="scheduleScreen"><div class="page-heading"><span class="eyebrow">ГРАФІК</span><h1>Графік на сьогодні</h1><p>Черга <b id="scheduleQueue">4.1</b></p></div><div class="schedule-summary" id="scheduleSummary">Отримуємо оприлюднений розклад.</div><div class="section-heading"><h2>Періоди відключень та увімкнень</h2></div><div class="periods" id="periods"></div><article class="unknown-card large compact"><div class="unknown-icon">↗</div><div class="unknown-copy"><div class="unknown-title" id="nextDayMessageSchedule">Графік на наступний день ще не оприлюднено</div></div></article></section>
+<section class="screen" id="scheduleScreen"><div class="page-heading"><span class="eyebrow">ГРАФІК</span><h1>Графік на сьогодні</h1><p>Черга <b id="scheduleQueue">4.1</b></p></div><div class="schedule-summary" id="scheduleSummary">Отримуємо оприлюднений розклад.</div><div class="section-heading"><h2>Періоди відключень та увімкнень</h2></div><div class="periods" id="periods"></div><div class="section-heading"><h2 id="nextDayHeadingSchedule">Графік на завтра</h2></div><div class="schedule-summary" id="nextDayMessageSchedule">Перевіряємо оприлюднення графіка.</div><div class="periods" id="nextDayPeriodsSchedule"></div></section>
 <section class="screen" id="settingsScreen"><div class="page-heading"><span class="eyebrow">НАЛАШТУВАННЯ</span><h1>Налаштування</h1><p>Лише найнеобхідніше.</p></div>
 <div class="settings-group"><div class="setting-row"><div><b>Моя черга</b><small>Обери свою підчергу</small></div><button class="setting-value" id="queueSetting">4.1　⌄</button></div></div>
 <div class="settings-group"><div class="group-title">Сповіщення</div><label class="setting-row"><div><b>Дозволити сповіщення</b><small>Нагадування перед зміною</small></div><input type="checkbox" id="notifyToggle"><span class="switch"></span></label><div class="setting-row"><div><b>Перед вимкненням</b><small>За 30 хвилин</small></div><input type="checkbox" id="off30" checked><span class="switch"></span></div><div class="setting-row"><div><b>Перед увімкненням</b><small>За 30 хвилин</small></div><input type="checkbox" id="on30" checked><span class="switch"></span></div><div class="setting-row"><div><b>Графік змінено</b><small>Повідомити про оновлення графіка</small></div><input type="checkbox" id="changed" checked><span class="switch"></span></div></div>
@@ -24,4 +24,4 @@
 <nav class="bottom-nav"><button class="nav-item selected" data-screen="homeScreen"><span>◉</span>Головна</button><button class="nav-item" data-screen="scheduleScreen"><span>▤</span>Графік</button><button class="nav-item" data-screen="settingsScreen"><span>⚙</span>Налаштування</button></nav>
 </main>
 <div class="modal-backdrop" id="queueModal" hidden><div class="modal"><div class="modal-head"><div><span class="eyebrow">НАЛАШТУВАННЯ</span><h2>Обери чергу</h2></div><button class="icon-btn close" id="closeModal">×</button></div><div class="queue-grid" id="queueGrid"></div><p class="modal-help">Обрана черга відображатиметься на головному екрані.</p></div></div>
-<script src="app.js?v=8"></script></body></html>
+<script src="app.js?v=9"></script></body></html>
