@@ -14,8 +14,23 @@ API_BASE = os.environ["SVITLO_API_URL"].rstrip("/")
 TOKEN = os.environ["SVITLO_IMPORT_TOKEN"]
 
 
+def proxy_opener() -> urllib.request.OpenerDirector:
+    """Use the configured proxy for both POE and the Cloudflare Worker."""
+    proxy_url = (
+        os.environ.get("HTTPS_PROXY")
+        or os.environ.get("https_proxy")
+        or os.environ.get("HTTP_PROXY")
+        or os.environ.get("http_proxy")
+    )
+    if not proxy_url:
+        raise RuntimeError("PROXY_NOT_CONFIGURED: set the POE_PROXY_URL GitHub secret")
+    return urllib.request.build_opener(
+        urllib.request.ProxyHandler({"http": proxy_url, "https": proxy_url})
+    )
+
+
 def fetch_html(day: dt.date) -> str:
-    """Use curl with the same URL-encoded POST body and headers as the working CMD test."""
+    """Fetch POE schedule using the configured proxy."""
     date_text = day.strftime("%d-%m-%Y")
     json_value = json.dumps({"date_in": date_text}, separators=(",", ":"))
     payload = "seldate=" + urllib.parse.quote(json_value, safe="")
@@ -84,10 +99,9 @@ def import_html(day: dt.date, html: str) -> dict:
     )
 
     try:
-        # The proxy is required for poe.pl.ua only. Bypass it for our
-        # Cloudflare Worker import request to avoid proxy-IP edge blocking.
-        direct_opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        with direct_opener.open(request, timeout=35) as response:
+        # Route the Worker request through the same configured proxy.
+        # GitHub-hosted runner IPs may be blocked by Cloudflare security.
+        with proxy_opener().open(request, timeout=35) as response:
             status = response.status
             raw = response.read().decode("utf-8", errors="replace")
     except urllib.error.HTTPError as exc:
@@ -95,18 +109,23 @@ def import_html(day: dt.date, html: str) -> dict:
         excerpt = " ".join(raw.split())[:1000]
         raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{exc.code}: {excerpt}") from None
     except Exception as exc:
-        raise RuntimeError(f"CLOUDFLARE_IMPORT_CONNECTION_FAILED: {type(exc).__name__}: {exc}") from None
+        raise RuntimeError(
+            f"CLOUDFLARE_IMPORT_CONNECTION_FAILED: {type(exc).__name__}: {exc}"
+        ) from None
 
     try:
         data = json.loads(raw)
     except json.JSONDecodeError:
-        raise RuntimeError(f"CLOUDFLARE_IMPORT_INVALID_JSON: HTTP {status}; body={raw[:500]!r}") from None
+        raise RuntimeError(
+            f"CLOUDFLARE_IMPORT_INVALID_JSON: HTTP {status}; body={raw[:500]!r}"
+        ) from None
 
     if not 200 <= status < 300:
         raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{status}: {data}")
 
     print(
-        f"CLOUDFLARE_IMPORT_OK date={day.isoformat()} status={status} response={json.dumps(data, ensure_ascii=False)}",
+        f"CLOUDFLARE_IMPORT_OK date={day.isoformat()} status={status} "
+        f"response={json.dumps(data, ensure_ascii=False)}",
         flush=True,
     )
     return data
@@ -123,22 +142,27 @@ def main() -> int:
             result = import_html(day, html)
             if result.get("ok") is False:
                 print(
-                    f"SCHEDULE_NOT_PUBLISHED date={day.isoformat()} response={json.dumps(result, ensure_ascii=False)}",
+                    f"SCHEDULE_NOT_PUBLISHED date={day.isoformat()} "
+                    f"response={json.dumps(result, ensure_ascii=False)}",
                     flush=True,
                 )
         except Exception as exc:
-            # POE may temporarily return 522 for the next day or may not have
-            # published tomorrow's schedule yet. Do not fail a successful
-            # today's refresh because of that; keep the existing D1 data.
+            # Tomorrow's schedule may not have been published yet.
+            # Keep the previously stored D1 schedule unchanged.
             if offset == 1:
                 print(
-                    f"TOMORROW_UNAVAILABLE date={day.isoformat()} detail={type(exc).__name__}: {exc}; "
+                    f"TOMORROW_UNAVAILABLE date={day.isoformat()} "
+                    f"detail={type(exc).__name__}: {exc}; "
                     "skipped without changing the stored schedule",
                     flush=True,
                 )
                 continue
 
-            print(f"FAILED date={day.isoformat()} stage_detail={exc}", file=sys.stderr, flush=True)
+            print(
+                f"FAILED date={day.isoformat()} stage_detail={exc}",
+                file=sys.stderr,
+                flush=True,
+            )
             failed = True
 
     return 1 if failed else 0
