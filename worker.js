@@ -346,6 +346,22 @@ export default {
         .bind(sub.endpoint,queue,sub.keys.p256dh,sub.keys.auth,JSON.stringify(settings),new Date().toISOString()).run();
       return json({ok:true});
     }
+    if(url.pathname==="/api/push/test" && request.method==="POST") {
+      const auth=request.headers.get("authorization")||"";
+      if(!env.IMPORT_TOKEN || auth!==\`Bearer \${env.IMPORT_TOKEN}\`) return json({ok:false,error:"unauthorized"},401);
+      await pushInit(env);
+      const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions").all();
+      let sent=0,failed=0,skipped=0;
+      for(const sub of rows.results||[]) {
+        let settings={};try{settings=JSON.parse(sub.settings_json||"{}")}catch{}
+        if(settings.enabled===false){skipped++;continue;}
+        try {
+          await sendWebPush(env,sub,{title:"Світло — тестове сповіщення",body:"Чудово! Push-сповіщення працюють на цьому пристрої.",tag:"svitlo-push-test",url:"/"});
+          sent++;
+        } catch(e) { failed++; console.log("test push failed",String(e)); }
+      }
+      return json({ok:true,total:(rows.results||[]).length,sent,failed,skipped});
+    }
     if(url.pathname==="/api/push/unsubscribe" && request.method==="POST") {
       await pushInit(env);
       const body=await request.json().catch(()=>null);
