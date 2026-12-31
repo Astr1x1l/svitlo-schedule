@@ -238,20 +238,44 @@ async function processNotifications(env) {
     }
   }
 }
-async function notifyScheduleChanged(env,date,hash) {
+function minutesOf(periods) {
+  return (periods || []).reduce((sum, p) => {
+    const start = Number(p.start.slice(0,2))*60 + Number(p.start.slice(3));
+    const end = p.end === "24:00" ? 1440 : Number(p.end.slice(0,2))*60 + Number(p.end.slice(3));
+    return sum + Math.max(0, end-start);
+  }, 0);
+}
+function durationLabel(minutes) {
+  const hours = Math.floor(Math.abs(minutes)/60), mins = Math.abs(minutes)%60;
+  if (hours && mins) return hours+" ч "+mins+" мин";
+  if (hours) return hours+" ч";
+  return mins+" мин";
+}
+function queueChangeText(oldPeriods, newPeriods) {
+  const before = minutesOf(oldPeriods), after = minutesOf(newPeriods), delta = after-before;
+  const oldText = (oldPeriods||[]).map(p=>p.start+"–"+p.end).join(", ") || "нет";
+  const newText = (newPeriods||[]).map(p=>p.start+"–"+p.end).join(", ") || "нет";
+  const summary = delta > 0 ? "Отключения суммарно дольше на "+durationLabel(delta)
+    : delta < 0 ? "Отключения суммарно короче на "+durationLabel(delta)
+    : "Изменилось время периодов отключения";
+  return summary+". Было: "+oldText+". Стало: "+newText+".";
+}
+async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
   await pushInit(env);
-  const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions").all();
-  for(const sub of rows.results||[]) {
-    let settings={};try{settings=JSON.parse(sub.settings_json||"{}")}catch{}
-    if(settings.enabled===false||settings.changed===false)continue;
-    const key="changed|"+date+"|"+hash+"|"+sub.endpoint;
-    const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
-    if(seen)continue;
-    await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
-    try{await sendWebPush(env,sub,{title:"Світло: графік оновлено",body:"Графік на "+date+" змінився · черга "+sub.queue,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+  for (const queue of changedQueues || []) {
+    const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions WHERE queue=?").bind(queue).all();
+    const body=queueChangeText(previousQueues?.[queue],newQueues?.[queue]);
+    for(const sub of rows.results||[]) {
+      let settings={};try{settings=JSON.parse(sub.settings_json||"{}")}catch{}
+      if(settings.enabled===false||settings.changed===false)continue;
+      const key="changed|"+date+"|"+hash+"|"+queue+"|"+sub.endpoint;
+      const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
+      if(seen)continue;
+      await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
+      try{await sendWebPush(env,sub,{title:"Світло: змінилася черга "+queue,body,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+    }
   }
 }
-
 async function storeDaily(env, parsed, checkedAt, hash) {
   const existing=await env.DB.prepare("SELECT status, schedule_json, source_hash, source_updated_at, checked_at FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   // Compare against the previously stored, verified queue matrix before writing the new snapshot.
@@ -277,7 +301,7 @@ async function storeDaily(env, parsed, checkedAt, hash) {
     // A transient malformed response must not erase the last verified schedule.
     await env.DB.prepare("UPDATE daily_schedules SET checked_at=? WHERE schedule_date=?").bind(checkedAt,parsed.date).run();
   }
-  if(changed) await notifyScheduleChanged(env,parsed.date,hash);
+  if(changed) await notifyScheduleChanged(env,parsed.date,hash,changedQueues,previousQueues,parsed.queues);
   const final=await env.DB.prepare("SELECT status, checked_at, source_updated_at, source_hash, schedule_json, reason FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
   return { date:parsed.date, status:final.status, checkedAt:final.checked_at,
     sourceUpdatedAt:final.source_updated_at, changed,
