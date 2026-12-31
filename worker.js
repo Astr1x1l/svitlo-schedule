@@ -345,7 +345,53 @@ async function runCheck(env) {
     .bind(checkedAt,JSON.stringify(results)).run();
   return {checkedAt,results};
 }
-function cors(headers={}) {
+
+async function refreshLogInit(env) {
+  await env.DB.prepare(`CREATE TABLE IF NOT EXISTS refresh_dispatch_log (
+    slot TEXT PRIMARY KEY, attempted_at TEXT NOT NULL, status TEXT NOT NULL,
+    http_status INTEGER, detail TEXT
+  )`).run();
+}
+async function dispatchRefreshIfDue(env) {
+  await refreshLogInit(env);
+  const now=new Date();
+  const slotDate=new Date(Math.floor(now.getTime()/300000)*300000);
+  const slot=slotDate.toISOString().slice(0,16);
+  const attemptedAt=now.toISOString();
+  const claim=await env.DB.prepare(
+    "INSERT OR IGNORE INTO refresh_dispatch_log(slot,attempted_at,status,detail) VALUES(?,?,'starting',NULL)"
+  ).bind(slot,attemptedAt).run();
+  if(!claim.meta?.changes) return {skipped:true,reason:"slot_already_attempted",slot};
+  if(!env.GITHUB_TOKEN) {
+    await env.DB.prepare("UPDATE refresh_dispatch_log SET status='token_missing',detail=? WHERE slot=?")
+      .bind("Add GITHUB_TOKEN as a Worker secret to enable Worker-triggered refreshes.",slot).run();
+    console.log("refresh_dispatch token_missing slot="+slot);
+    return {ok:false,status:"token_missing",slot};
+  }
+  try {
+    const response=await fetch("https://api.github.com/repos/Astr1x1l/svitlo-schedule/actions/workflows/refresh.yml/dispatches",{
+      method:"POST",
+      headers:{
+        "authorization":"Bearer "+env.GITHUB_TOKEN,
+        "accept":"application/vnd.github+json",
+        "x-github-api-version":"2022-11-28",
+        "content-type":"application/json",
+        "user-agent":"svitlo-refresh-scheduler"
+      },
+      body:JSON.stringify({ref:"main"})
+    });
+    const detail=response.ok?"workflow_dispatch accepted":(await response.text()).slice(0,500);
+    await env.DB.prepare("UPDATE refresh_dispatch_log SET status=?,http_status=?,detail=? WHERE slot=?")
+      .bind(response.ok?"dispatched":"github_error",response.status,detail,slot).run();
+    console.log("refresh_dispatch status="+(response.ok?"dispatched":"github_error")+" http="+response.status+" slot="+slot);
+    return {ok:response.ok,status:response.ok?"dispatched":"github_error",httpStatus:response.status,slot};
+  } catch(error) {
+    const detail=String(error).slice(0,500);
+    await env.DB.prepare("UPDATE refresh_dispatch_log SET status='request_failed',detail=? WHERE slot=?").bind(detail,slot).run();
+    console.log("refresh_dispatch request_failed slot="+slot+" detail="+detail);
+    return {ok:false,status:"request_failed",slot};
+  }
+}function cors(headers={}) {
   return {"access-control-allow-origin":"*","access-control-allow-methods":"GET,OPTIONS,POST",
     "access-control-allow-headers":"content-type","cache-control":"no-store",...headers};
 }
@@ -353,7 +399,11 @@ function json(data,status=200) {
   return new Response(JSON.stringify(data,null,2),{status,headers:cors({"content-type":"application/json; charset=utf-8"})});
 }
 export default {
-  async scheduled(_event,env,ctx) { ctx.waitUntil(processNotifications(env)); },
+  async scheduled(_event,env,ctx) {
+    ctx.waitUntil((async()=>{
+      await Promise.allSettled([processNotifications(env),dispatchRefreshIfDue(env)]);
+    })());
+  },
   async fetch(request,env) {
     const url=new URL(request.url);
     if(request.method==="OPTIONS") return new Response(null,{headers:cors()});
@@ -426,6 +476,19 @@ export default {
       const hash=await sha256Hex(parsed.status==="published"?JSON.stringify(parsed.queues):html);
       const saved=await storeDaily(env,parsed,checkedAt,hash);
       return json({ok:parsed.status==="published",...saved,foundQueues:parsed.queues?12:(parsed.foundQueues||0)});
+    }
+    if(url.pathname==="/api/refresh-status" && request.method==="GET") {
+      await refreshLogInit(env);
+      const logs=await env.DB.prepare("SELECT slot,attempted_at,status,http_status,detail FROM refresh_dispatch_log ORDER BY slot DESC LIMIT 30").all();
+      const schedules=await env.DB.prepare("SELECT schedule_date,status,checked_at,source_updated_at,reason FROM daily_schedules ORDER BY schedule_date DESC LIMIT 2").all();
+      return json({
+        service:"svitlo-refresh-monitor",
+        checkedAt:new Date().toISOString(),
+        dispatchConfigured:!!env.GITHUB_TOKEN,
+        dispatches:logs.results||[],
+        schedules:schedules.results||[],
+        expectedIntervalMinutes:5
+      });
     }
     if(url.pathname==="/api/health") {
       const last=await env.DB.prepare("SELECT checked_at,result_json FROM monitor_runs ORDER BY id DESC LIMIT 1").first();
