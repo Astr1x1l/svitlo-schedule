@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#101318"><meta name="description" content="График отключений электроэнергии Полтаваобленерго">
+<title>Світло — график электричества</title>
+<link rel="manifest" href="manifest.webmanifest"><link rel="stylesheet" href="styles.css">
+</head>
+<body><main class="app">
+<header class="topbar"><a class="brand" href="#" aria-label="Світло, главная"><span class="brand-mark">ϟ</span><span>світло</span></a><button class="icon-btn" id="settingsBtn" aria-label="Настройки" title="Настройки">⚙</button></header>
+<section class="screen active" id="homeScreen">
+<div class="eyebrow-row"><span class="eyebrow">МОЯ ОЧЕРЕДЬ</span><button class="queue-chip" id="queueChip">4.1　⌄</button></div>
+<article class="status-card" id="statusCard"><div class="status-top"><span class="live-dot"></span><span id="statusCaption">ПОЛУЧЕНИЕ ДАННЫХ</span><span class="status-date" id="dateLabel"></span></div><div class="status-title" id="statusTitle">Загружаем график</div><div class="count-label" id="countLabel">Следующее событие</div><div class="countdown" id="countdown">—</div><div class="status-foot" id="statusFoot">Получаем опубликованное расписание.</div></article>
+<div class="section-heading"><h2>Дальше по графику</h2><span class="muted tiny" id="sourceLabel">Официальный источник</span></div><div class="event-list" id="eventList"></div>
+<article class="unknown-card compact"><div class="unknown-icon">↗</div><div class="unknown-copy"><div class="unknown-title" id="nextDayMessage">График на следующий день ещё не опубликован</div></div></article>
+<div class="section-heading schedule-heading"><h2>Весь день</h2><span class="muted tiny">Временные интервалы</span></div><div class="day-intervals" id="homeIntervals"></div>
+<p class="disclaimer">График является плановым. Фактическое включение может отличаться. После последнего опубликованного интервала прогноз не строится.</p>
+</section>
+<section class="screen" id="scheduleScreen"><div class="page-heading"><span class="eyebrow">РАСПИСАНИЕ</span><h1>График на сегодня</h1><p>Очередь <b id="scheduleQueue">4.1</b></p></div><div class="schedule-summary" id="scheduleSummary">Получаем опубликованное расписание.</div><div class="section-heading"><h2>Периоды отключений и включений</h2></div><div class="periods" id="periods"></div><article class="unknown-card large compact"><div class="unknown-icon">↗</div><div class="unknown-copy"><div class="unknown-title" id="nextDayMessageSchedule">График на следующий день ещё не опубликован</div></div></article></section>
+<section class="screen" id="settingsScreen"><div class="page-heading"><span class="eyebrow">ПЕРСОНАЛИЗАЦИЯ</span><h1>Настройки</h1><p>Только самое необходимое.</p></div>
+<div class="settings-group"><div class="setting-row"><div><b>Моя очередь</b><small>Выбери подочередь из графика</small></div><button class="setting-value" id="queueSetting">4.1　⌄</button></div></div>
+<div class="settings-group"><div class="group-title">Уведомления</div><label class="setting-row"><div><b>Разрешить уведомления</b><small>Напоминания перед изменением</small></div><input type="checkbox" id="notifyToggle" checked><span class="switch"></span></label><div class="setting-row"><div><b>Перед отключением</b><small>За 30 минут</small></div><input type="checkbox" id="off30" checked><span class="switch"></span></div><div class="setting-row"><div><b>Перед включением</b><small>За 30 минут</small></div><input type="checkbox" id="on30" checked><span class="switch"></span></div><div class="setting-row"><div><b>Изменился график</b><small>Сообщить о новой версии расписания</small></div><input type="checkbox" id="changed" checked><span class="switch"></span></div></div>
+<div class="settings-note"><span>ⓘ</span><p>Настройки сохраняются на этом устройстве. Автоматические push-уведомления пока не подключены; для напоминаний приложение должно быть открыто.</p></div><button class="outline-btn" id="installBtn" hidden>Установить приложение</button></section>
+<nav class="bottom-nav"><button class="nav-item selected" data-screen="homeScreen"><span>◉</span>Главная</button><button class="nav-item" data-screen="scheduleScreen"><span>▤</span>График</button><button class="nav-item" data-screen="settingsScreen"><span>⚙</span>Настройки</button></nav>
+</main>
+<div class="modal-backdrop" id="queueModal" hidden><div class="modal"><div class="modal-head"><div><span class="eyebrow">НАСТРОЙКА</span><h2>Выбери очередь</h2></div><button class="icon-btn close" id="closeModal">×</button></div><div class="queue-grid" id="queueGrid"></div><p class="modal-help">Выбранная очередь будет использоваться на главном экране.</p></div></div>
+<script src="app.js"></script></body></html>
