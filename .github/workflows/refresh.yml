@@ -3,7 +3,7 @@ name: Refresh Svitlo schedules
 on:
   push:
     branches: [main]
-    paths: ["scripts/refresh.py", ".github/workflows/refresh.yml"]
+    paths: ["scripts/refresh.py", "worker.js", ".github/workflows/refresh.yml"]
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
