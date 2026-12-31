@@ -82,3 +82,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: wrangler deploy
+
+      - name: Verify deployed push API
+        run: |
+          set -euo pipefail
+          curl -fsS https://svitlo-api.dyachenko-yaros.workers.dev/api/push/vapid-public | jq -e '.publicKey | strings | select(length > 60)' >/dev/null
+          curl -fsS https://svitlo-api.dyachenko-yaros.workers.dev/api/health | jq -e '.status == "online"' >/dev/null
