@@ -1,0 +1,90 @@
+name: Deploy Svitlo push backend
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/web-push-notifications]
+    paths:
+      - "worker.js"
+      - ".github/workflows/deploy-push.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Discover Cloudflare account and D1 database
+        id: cloudflare
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "CLOUDFLARE_API_TOKEN secret is missing"; exit 1; }
+          accounts=$(curl -fsS "https://api.cloudflare.com/client/v4/accounts" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          account_id=$(echo "$accounts" | jq -r '.result[0].id // empty')
+          test -n "$account_id" || { echo "Token cannot access a Cloudflare account"; exit 1; }
+          dbs=$(curl -fsS "https://api.cloudflare.com/client/v4/accounts/$account_id/d1/database" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN")
+          db_id=$(echo "$dbs" | jq -r '.result[] | select(.name=="svitlo-db") | .uuid' | head -n1)
+          test -n "$db_id" || { echo "D1 database svitlo-db not found or token lacks D1 access"; exit 1; }
+          echo "account_id=$account_id" >> "$GITHUB_OUTPUT"
+          echo "database_id=$db_id" >> "$GITHUB_OUTPUT"
+      - name: Install Wrangler
+        run: npm install --global wrangler
+      - name: Create deployment configuration
+        env:
+          ACCOUNT_ID: ${{ steps.cloudflare.outputs.account_id }}
+          DATABASE_ID: ${{ steps.cloudflare.outputs.database_id }}
+        run: |
+          cat > wrangler.toml <<EOF
+          name = "svitlo-api"
+          main = "worker.js"
+          compatibility_date = "2026-12-31"
+          account_id = "$ACCOUNT_ID"
+          workers_dev = true
+          [[d1_databases]]
+          binding = "DB"
+          database_name = "svitlo-db"
+          database_id = "$DATABASE_ID"
+          [triggers]
+          crons = ["* * * * *"]
+          EOF
+      - name: Generate VAPID keys only if not provisioned
+        env:
+          API_URL: https://svitlo-api.dyachenko-yaros.workers.dev
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          ACCOUNT_ID: ${{ steps.cloudflare.outputs.account_id }}
+          DATABASE_ID: ${{ steps.cloudflare.outputs.database_id }}
+        run: |
+          set -euo pipefail
+          status=$(curl -sS -o /tmp/vapid.json -w "%{http_code}" "$API_URL/api/push/vapid-public")
+          if [ "$status" != "200" ]; then
+            node - <<'NODE' > /tmp/vapid.env
+          const { generateKeyPairSync } = require('node:crypto');
+          const pair = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+          const priv = pair.privateKey.export({type:'pkcs8',format:'der'}).toString('base64url');
+          const spki = pair.publicKey.export({type:'spki',format:'der'});
+          const pub = spki.subarray(spki.length-65).toString('base64url');
+          console.log('VAPID_PRIVATE_KEY='+priv);
+          console.log('VAPID_PUBLIC_KEY='+pub);
+          NODE
+            source /tmp/vapid.env
+            printf '%s' "$VAPID_PRIVATE_KEY" | wrangler secret put VAPID_PRIVATE_KEY --name svitlo-api
+            wrangler d1 execute svitlo-db --remote --command "CREATE TABLE IF NOT EXISTS push_config (config_key TEXT PRIMARY KEY, config_value TEXT NOT NULL); INSERT OR REPLACE INTO push_config(config_key,config_value) VALUES('vapid_public','$VAPID_PUBLIC_KEY');"
+          fi
+      - name: Deploy Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: wrangler deploy
+
+      - name: Verify deployed push API
+        run: |
+          set -euo pipefail
+          curl -fsS https://svitlo-api.dyachenko-yaros.workers.dev/api/push/vapid-public | jq -e '.publicKey | strings | select(length > 60)' >/dev/null
+          curl -fsS https://svitlo-api.dyachenko-yaros.workers.dev/api/health | jq -e '.status == "online"' >/dev/null

@@ -22,12 +22,34 @@ function row(x,m){const active=m>=x.start&&m<x.end,off=x.off;return '<div class=
 function renderTimeline(ps,m){const track=$("timelineTrack");if(!track)return;if(!ps){track.innerHTML="";$("timelineNow").style.left=(m/1440*100)+"%";return;}track.innerHTML=ps.map(x=>`<div class="timeline-segment ${x.off?"is-off":"is-on"}" style="left:${x.start/1440*100}%;width:${(x.end-x.start)/1440*100}%"></div>`).join("");$("timelineNow").style.left=(m/1440*100)+"%";$("timelineNow").textContent="Зараз "+fmt(m);}
 function render(){const today=isoDate(),tomorrow=addDays(today,1),m=minute();setText("dateLabel",new Date().toLocaleDateString("uk-UA",{timeZone:TZ,day:"2-digit",month:"short"}));setText("queueChip",queue+"　⌄");setText("queueSetting",queue+"　⌄");setText("scheduleQueue",queue);setText("sourceLabel",todayData&&todayData.status==="published"?"Дані Полтаваобленерго":"Офіційне джерело");const ps=intervals(todayData);if(!ps)unavailable(loading?"Отримуємо оприлюднений графік…":(lastError||message(todayData,today)));else{renderTimeline(ps,m);const active=ps.find(x=>m>=x.start&&m<x.end),next=active?active.end:(ps.find(x=>x.start>m)||{}).start??null;$("statusCard").classList.toggle("off",!!(active&&active.off));setText("statusTitle",active&&active.off?"Немає світла":"Є світло");setText("statusCaption","ЗА ОПРИЛЮДНЕНИМ ГРАФІКОМ");setText("countLabel",next==null?"На сьогодні":"До "+(active&&active.off?"увімкнення":"вимкнення"));setText("countdown",countdown(next));setText("statusFoot",next==null?"На сьогодні більше немає оприлюднених подій":(active&&active.off?"Очікуване увімкнення":"Вимкнення очікується")+" о "+fmt(next));const upcoming=ps.filter(x=>x.end>m);$("homeIntervals").innerHTML=upcoming.length?upcoming.map(x=>row(x,m)).join(""):'<div class="no-periods">На сьогодні більше немає майбутніх періодів.</div>';$("periods").innerHTML=$("homeIntervals").innerHTML;setText("scheduleSummary","Черга "+queue+" · поточні та майбутні періоди");}const tm=message(tomorrowData,tomorrow);setText("tomorrowHeading","Графік на "+dateLabel(tomorrow));const tps=intervals(tomorrowData);$("tomorrowIntervals").innerHTML=tps?tps.map(x=>row(x,-1)).join(""):'<div class="no-periods">'+tm+'</div>';setText("nextDayMessageSchedule",tm);}
 function renderQueueOptions(){$("queueGrid").innerHTML=QUEUES.map(q=>'<button class="queue-option '+(q===queue?"active":"")+'" data-q="'+q+'">'+q+"</button>").join("");document.querySelectorAll("[data-q]").forEach(b=>b.onclick=()=>setQueue(b.dataset.q));}
-function setQueue(q){queue=q;localStorage.setItem("svitlo.queue",q);$("queueModal").hidden=true;render();renderQueueOptions();}
+function setQueue(q){queue=q;localStorage.setItem("svitlo.queue",q);$("queueModal").hidden=true;render();renderQueueOptions();syncPushSubscription().catch(()=>{});}
 function openQueue(){$("queueModal").hidden=false;renderQueueOptions();}
 $("queueChip").onclick=openQueue;$("queueSetting").onclick=openQueue;$("closeModal").onclick=()=>$("queueModal").hidden=true;$("queueModal").onclick=e=>{if(e.target===$("queueModal"))$("queueModal").hidden=true;};
 document.querySelectorAll(".nav-item").forEach(b=>b.onclick=()=>{document.querySelectorAll(".nav-item").forEach(x=>x.classList.toggle("selected",x===b));document.querySelectorAll(".screen").forEach(x=>x.classList.toggle("active",x.id===b.dataset.screen));});
 $("settingsBtn").onclick=()=>document.querySelector('[data-screen="settingsScreen"]').click();
-["notifyToggle","off30","on30","changed"].forEach(id=>{const e=$(id),k="svitlo."+id;e.checked=localStorage.getItem(k)===null?e.checked:localStorage.getItem(k)==="true";e.onchange=()=>localStorage.setItem(k,e.checked);});
+["notifyToggle","off30","on30","changed"].forEach(id=>{const e=$(id),k="svitlo."+id;e.checked=localStorage.getItem(k)===null?e.checked:localStorage.getItem(k)==="true";e.onchange=()=>{localStorage.setItem(k,e.checked);if(id==="notifyToggle"&&e.checked)enablePush().catch(err=>{e.checked=false;localStorage.setItem(k,"false");alert(err.message||"Не вдалося увімкнути сповіщення.");});else syncPushSubscription().catch(()=>{});};});
+function pushSettings(){return {enabled:$("notifyToggle").checked,off30:$("off30").checked,on30:$("on30").checked,changed:$("changed").checked};}
+function appServerKey(s){const p=s.replace(/-/g,"+").replace(/_/g,"/");const raw=atob(p+"=".repeat((4-p.length%4)%4));return Uint8Array.from(raw,c=>c.charCodeAt(0));}
+async function syncPushSubscription(){
+  if(!("serviceWorker" in navigator)||!("PushManager" in window))return;
+  const reg=await navigator.serviceWorker.ready,sub=await reg.pushManager.getSubscription();
+  if(!sub)return;
+  await fetch(API_BASE+"/api/push/subscribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({subscription:sub.toJSON(),queue,settings:pushSettings()})});
+}
+async function enablePush(){
+  if(!("serviceWorker" in navigator)||!("PushManager" in window)||!("Notification" in window))throw new Error("Цей браузер не підтримує push-сповіщення.");
+  const permission=await Notification.requestPermission();
+  if(permission!=="granted")throw new Error("Дозволь сповіщення у налаштуваннях браузера.");
+  const keyResponse=await fetch(API_BASE+"/api/push/vapid-public",{cache:"no-store"});
+  if(!keyResponse.ok)throw new Error("Сервер push-сповіщень ще налаштовується.");
+  const {publicKey}=await keyResponse.json();
+  const reg=await navigator.serviceWorker.ready;
+  let sub=await reg.pushManager.getSubscription();
+  if(!sub)sub=await reg.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:appServerKey(publicKey)});
+  const response=await fetch(API_BASE+"/api/push/subscribe",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({subscription:sub.toJSON(),queue,settings:pushSettings()})});
+  if(!response.ok)throw new Error("Не вдалося зберегти підписку на сповіщення.");
+  alert("Сповіщення увімкнено.");
+}
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredInstall=e;$("installBtn").hidden=false;});
 $("installBtn").onclick=async()=>{if(!deferredInstall)return;deferredInstall.prompt();await deferredInstall.userChoice;deferredInstall=null;$("installBtn").hidden=true;};
 if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
