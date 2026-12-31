@@ -1,11 +1,30 @@
 {
-  "name": "Світло — контроль отключений",
+  "name": "Світло — графік електроенергії",
   "short_name": "Світло",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": [
+    "standalone",
+    "minimal-ui"
+  ],
+  "orientation": "portrait",
   "background_color": "#101318",
   "theme_color": "#101318",
-  "lang": "ru",
-  "description": "Минималистичный график отключений электроэнергии Полтаваобленерго"
+  "lang": "uk",
+  "description": "Графік відключень електроенергії Полтаваобленерго",
+  "icons": [
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
 }
