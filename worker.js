@@ -254,6 +254,7 @@ async function notifyScheduleChanged(env,date,hash) {
 
 async function storeDaily(env, parsed, checkedAt, hash) {
   const existing=await env.DB.prepare("SELECT status, schedule_json, source_hash, source_updated_at, checked_at FROM daily_schedules WHERE schedule_date=?").bind(parsed.date).first();
+  // Compare against the previously stored, verified queue matrix before writing the new snapshot.
   const changed=!!(parsed.status==="published" && existing && existing.status==="published" && existing.source_hash && existing.source_hash!==hash);
   const previousQueues=existing?.schedule_json ? JSON.parse(existing.schedule_json) : {};
   const changedQueues=changed ? QUEUES.filter(q=>JSON.stringify(previousQueues[q]||[])!==JSON.stringify(parsed.queues[q]||[])) : [];
