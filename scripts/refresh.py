@@ -3,6 +3,8 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
+import urllib.parse
 import urllib.request
 from zoneinfo import ZoneInfo
 
@@ -13,20 +15,15 @@ TOKEN = os.environ["SVITLO_IMPORT_TOKEN"]
 
 
 def fetch_html(day: dt.date) -> str:
-    """Fetch the schedule with curl, matching the successful Windows CMD request."""
+    """Use curl with the same URL-encoded POST body and headers as the working CMD test."""
     date_text = day.strftime("%d-%m-%Y")
-    payload = (
-        'seldate={"date_in":"' + date_text + '"}'
-    )
+    json_value = json.dumps({"date_in": date_text}, separators=(",", ":"))
+    payload = "seldate=" + urllib.parse.quote(json_value, safe="")
 
-    env = os.environ.copy()
-    # curl uses these proxy variables automatically. Do not print their values:
-    # they contain proxy credentials.
     args = [
         "curl",
         "--silent",
         "--show-error",
-        "--location",
         "--max-time", "35",
         "--write-out", "\n__SVITLO_HTTP_STATUS__:%{http_code}",
         "--request", "POST",
@@ -43,25 +40,29 @@ def fetch_html(day: dt.date) -> str:
         text=True,
         encoding="utf-8",
         errors="replace",
-        env=env,
+        env=os.environ.copy(),
         timeout=45,
         check=False,
     )
     if result.returncode != 0:
         detail = result.stderr.strip() or f"curl exit code {result.returncode}"
-        raise RuntimeError(f"POE request failed: {detail}")
+        raise RuntimeError(f"POE_CURL_FAILED: {detail}")
 
     marker = "\n__SVITLO_HTTP_STATUS__:"
     if marker not in result.stdout:
-        raise RuntimeError("Could not determine POE HTTP status")
+        raise RuntimeError("POE_CURL_FAILED: HTTP status marker missing")
 
     html, status_text = result.stdout.rsplit(marker, 1)
     status_text = status_text.strip()
     if status_text != "200":
-        # Keep diagnostics useful without dumping a full page or credentials.
-        excerpt = " ".join(html.split())[:600]
-        raise RuntimeError(f"POE HTTP {status_text}; response: {excerpt}")
+        excerpt = " ".join(html.split())[:800]
+        raise RuntimeError(f"POE_FETCH_HTTP_{status_text}: {excerpt}")
 
+    if "gpv-periods" not in html:
+        excerpt = " ".join(html.split())[:500]
+        raise RuntimeError(f"POE_FETCH_NO_SCHEDULE: {excerpt}")
+
+    print(f"POE_FETCH_OK date={day.isoformat()} html_bytes={len(html.encode('utf-8'))}", flush=True)
     return html
 
 
@@ -82,8 +83,30 @@ def import_html(day: dt.date, html: str) -> dict:
         method="POST",
     )
 
-    with urllib.request.urlopen(request, timeout=35) as response:
-        return json.loads(response.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(request, timeout=35) as response:
+            status = response.status
+            raw = response.read().decode("utf-8", errors="replace")
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", errors="replace")
+        excerpt = " ".join(raw.split())[:1000]
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{exc.code}: {excerpt}") from None
+    except Exception as exc:
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_CONNECTION_FAILED: {type(exc).__name__}: {exc}") from None
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_INVALID_JSON: HTTP {status}; body={raw[:500]!r}") from None
+
+    if not 200 <= status < 300:
+        raise RuntimeError(f"CLOUDFLARE_IMPORT_HTTP_{status}: {data}")
+
+    print(
+        f"CLOUDFLARE_IMPORT_OK date={day.isoformat()} status={status} response={json.dumps(data, ensure_ascii=False)}",
+        flush=True,
+    )
+    return data
 
 
 def main() -> int:
@@ -94,19 +117,14 @@ def main() -> int:
         day = today + dt.timedelta(days=offset)
         try:
             html = fetch_html(day)
-            if "gpv-periods" not in html:
-                if offset == 1:
-                    print(f"{day.isoformat()}: schedule not published yet; skipped")
-                    continue
-                raise RuntimeError("Today's POE response does not contain gpv-periods")
-
             result = import_html(day, html)
-            print(json.dumps(
-                {"date": day.isoformat(), "import": result},
-                ensure_ascii=False,
-            ))
+            if result.get("ok") is False:
+                print(
+                    f"CLOUDFLARE_IMPORT_NOT_PUBLISHED date={day.isoformat()} response={json.dumps(result, ensure_ascii=False)}",
+                    flush=True,
+                )
         except Exception as exc:
-            print(f"{day.isoformat()}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            print(f"FAILED date={day.isoformat()} stage_detail={exc}", file=sys.stderr, flush=True)
             failed = True
 
     return 1 if failed else 0
