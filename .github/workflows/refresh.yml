@@ -30,7 +30,7 @@ jobs:
           HTTPS_PROXY: ${{ secrets.POE_PROXY_URL }}
           HTTP_PROXY: ${{ secrets.POE_PROXY_URL }}
         run: |
-          python -c "import urllib.request; print('Proxy IP:', urllib.request.urlopen('https://api.ipify.org', timeout=25).read().decode())"
+          python -c "import urllib.request; print('Proxy connection OK; public IP lookup succeeded:', bool(urllib.request.urlopen('https://api.ipify.org', timeout=25).read()))"
 
       - name: Fetch POE schedules and import into Cloudflare
         env:
