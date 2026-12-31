@@ -285,7 +285,7 @@ async function checkDate(env,date) {
   try {
     const response=await fetchDaily(date);
     const parsed=parseScheduleHtml(response.html,date);
-    const hash=await sha256Hex(response.html);
+    const hash=await sha256Hex(parsed.status==="published"?JSON.stringify(parsed.queues):response.html);
     const saved=await storeDaily(env,parsed,checkedAt,hash);
     return {...saved,httpStatus:response.status,foundQueues:parsed.queues?12:(parsed.foundQueues||0)};
   } catch(e) {
@@ -367,7 +367,7 @@ export default {
       }
       const checkedAt=new Date().toISOString();
       const parsed=parseScheduleHtml(html,date);
-      const hash=await sha256Hex(html);
+      const hash=await sha256Hex(parsed.status==="published"?JSON.stringify(parsed.queues):html);
       const saved=await storeDaily(env,parsed,checkedAt,hash);
       return json({ok:parsed.status==="published",...saved,foundQueues:parsed.queues?12:(parsed.foundQueues||0)});
     }
