@@ -257,30 +257,50 @@ function clockLabel(value) {
   if (value === 1440) return "24:00";
   return String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0");
 }
-function changedPeriods(oldPeriods, newPeriods) {
-  const oldList = oldPeriods || [], newList = newPeriods || [];
-  const same = (a,b) => a.start === b.start && a.end === b.end;
-  const oldChanged = oldList.filter(a => !newList.some(b => same(a,b)));
-  const newChanged = newList.filter(b => !oldList.some(a => same(a,b)));
-  return { oldChanged, newChanged };
+function mergeRanges(periods) {
+  const ranges=(periods||[]).map(periodMinutes).filter(p=>p.end>p.start).sort((a,b)=>a.start-b.start);
+  const out=[];
+  for(const range of ranges) { const last=out[out.length-1]; if(last&&range.start<=last.end) last.end=Math.max(last.end,range.end); else out.push({...range}); }
+  return out;
+}
+function subtractRanges(source,covered) {
+  const result=[];
+  for(const range of source) {
+    let cursor=range.start;
+    for(const cut of covered) {
+      if(cut.end<=cursor) continue;
+      if(cut.start>=range.end) break;
+      if(cut.start>cursor) result.push({start:cursor,end:Math.min(cut.start,range.end)});
+      cursor=Math.max(cursor,cut.end);
+      if(cursor>=range.end) break;
+    }
+    if(cursor<range.end) result.push({start:cursor,end:range.end});
+  }
+  return result;
 }
 function durationLabel(minutes) {
-  const total = Math.abs(Number(minutes) || 0);
-  const hours = Math.floor(total / 60), mins = total % 60;
-  if (hours && mins) return hours + " год " + mins + " хв";
-  if (hours) return hours + " год";
-  return mins + " хв";
+  const total=Math.abs(Number(minutes)||0),hours=Math.floor(total/60),mins=total%60;
+  const hourText=hours===1?"годину":hours>=2&&hours<=4?"години":"годин";
+  const minText=mins===1?"хвилину":mins>=2&&mins<=4?"хвилини":"хвилин";
+  if(hours&&mins) return hours+" "+hourText+" "+mins+" "+minText;
+  if(hours) return hours+" "+hourText;
+  return mins+" "+minText;
 }
-function queueChangeText(oldPeriods, newPeriods) {
-  const {oldChanged,newChanged} = changedPeriods(oldPeriods,newPeriods);
-  const before = minutesOf(oldChanged), after = minutesOf(newChanged), delta = after-before;
-  const oldText = oldChanged.map(p=>p.start+"–"+p.end).join(", ") || "без изменений";
-  const newText = newChanged.map(p=>p.start+"–"+p.end).join(", ") || "без изменений";
+function rangeText(ranges) { return ranges.map(p=>clockLabel(p.start)+"–"+clockLabel(p.end)).join(", "); }
+function queueChangeText(oldPeriods,newPeriods) {
+  const oldOff=mergeRanges(oldPeriods),newOff=mergeRanges(newPeriods);
+  const removed=subtractRanges(oldOff,newOff),added=subtractRanges(newOff,oldOff);
+  const removedMinutes=removed.reduce((s,p)=>s+p.end-p.start,0),addedMinutes=added.reduce((s,p)=>s+p.end-p.start,0);
+  const oldMinutes=oldOff.reduce((s,p)=>s+p.end-p.start,0);
   let summary;
-  if (delta > 0) summary = "Отключения увеличились на "+durationLabel(delta);
-  else if (delta < 0) summary = "Отключения сократились на "+durationLabel(delta);
-  else summary = "Изменилось время отключения";
-  return summary+". Было: "+oldText+". Стало: "+newText+".";
+  if(removedMinutes>0&&addedMinutes===0) summary=removedMinutes===oldMinutes
+    ?"Відключення повністю скасовано ("+durationLabel(removedMinutes)+")"
+    :"Тривалість відключень скоротилася на "+durationLabel(removedMinutes);
+  else if(addedMinutes>0&&removedMinutes===0) summary="Тривалість відключень збільшилася на "+durationLabel(addedMinutes);
+  else if(addedMinutes>0&&removedMinutes>0) summary="Графік відключень змінено: додано "+durationLabel(addedMinutes)+", скасовано "+durationLabel(removedMinutes);
+  else summary="Змінився розподіл періодів відключення";
+  const details=(removed.length||added.length)?". Скасовано: "+(rangeText(removed)||"немає")+". Додано: "+(rangeText(added)||"немає"):"";
+  return summary+". Було: "+(rangeText(oldOff)||"відключень не було")+". Стало: "+(rangeText(newOff)||"відключень немає")+details+".";
 }
 async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
   await pushInit(env);
