@@ -280,8 +280,9 @@ function subtractRanges(source,covered) {
 }
 function durationLabel(minutes) {
   const total=Math.abs(Number(minutes)||0),hours=Math.floor(total/60),mins=total%60;
-  const hourText=hours===1?"годину":hours>=2&&hours<=4?"години":"годин";
-  const minText=mins===1?"хвилину":mins>=2&&mins<=4?"хвилини":"хвилин";
+  const form=(n,one,few,many)=>{const last=n%10,lastTwo=n%100;return lastTwo>=11&&lastTwo<=14?many:last===1?one:last>=2&&last<=4?few:many;};
+  const hourText=form(hours,"годину","години","годин");
+  const minText=form(mins,"хвилину","хвилини","хвилин");
   if(hours&&mins) return hours+" "+hourText+" "+mins+" "+minText;
   if(hours) return hours+" "+hourText;
   return mins+" "+minText;
