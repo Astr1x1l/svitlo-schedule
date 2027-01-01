@@ -290,18 +290,17 @@ function durationLabel(minutes) {
 function rangeText(ranges) { return ranges.map(p=>clockLabel(p.start)+"–"+clockLabel(p.end)).join(", "); }
 function queueChangeText(oldPeriods,newPeriods) {
   const oldOff=mergeRanges(oldPeriods),newOff=mergeRanges(newPeriods);
-  const removed=subtractRanges(oldOff,newOff),added=subtractRanges(newOff,oldOff);
-  const removedMinutes=removed.reduce((s,p)=>s+p.end-p.start,0),addedMinutes=added.reduce((s,p)=>s+p.end-p.start,0);
-  const oldMinutes=oldOff.reduce((s,p)=>s+p.end-p.start,0);
-  let summary;
-  if(removedMinutes>0&&addedMinutes===0) summary=removedMinutes===oldMinutes
-    ?"Відключення повністю скасовано ("+durationLabel(removedMinutes)+")"
-    :"Тривалість відключень скоротилася на "+durationLabel(removedMinutes);
-  else if(addedMinutes>0&&removedMinutes===0) summary="Тривалість відключень збільшилася на "+durationLabel(addedMinutes);
-  else if(addedMinutes>0&&removedMinutes>0) summary="Графік відключень змінено: додано "+durationLabel(addedMinutes)+", скасовано "+durationLabel(removedMinutes);
-  else summary="Змінився розподіл періодів відключення";
-  const details=(removed.length||added.length)?". Скасовано: "+(rangeText(removed)||"немає")+". Додано: "+(rangeText(added)||"немає"):"";
-  return summary+". Було: "+(rangeText(oldOff)||"відключень не було")+". Стало: "+(rangeText(newOff)||"відключень немає")+details+".";
+  const oldText=rangeText(oldOff),newText=rangeText(newOff);
+  if(oldOff.length&&newOff.length) {
+    return "Графік змінено. Було: "+oldText+". Стало: "+newText+".";
+  }
+  if(oldOff.length&&!newOff.length) {
+    return "Відключення скасовано: "+oldText+".";
+  }
+  if(!oldOff.length&&newOff.length) {
+    return "Додано відключення: "+newText+".";
+  }
+  return "Графік змінено.";
 }
 async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
   await pushInit(env);
@@ -315,7 +314,7 @@ async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,
       const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
       if(seen)continue;
       await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
-      try{await sendWebPush(env,sub,{title:"Світло: змінилася черга "+queue,body,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+      try{await sendWebPush(env,sub,{title:"⚡ Графік відключень оновлено!",body:"Черга "+queue+". "+body,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
     }
   }
 }
