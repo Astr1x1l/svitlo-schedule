@@ -290,17 +290,19 @@ function durationLabel(minutes) {
 function rangeText(ranges) { return ranges.map(p=>clockLabel(p.start)+"–"+clockLabel(p.end)).join(", "); }
 function queueChangeText(oldPeriods,newPeriods) {
   const oldOff=mergeRanges(oldPeriods),newOff=mergeRanges(newPeriods);
-  const oldText=rangeText(oldOff),newText=rangeText(newOff);
-  if(oldOff.length&&newOff.length) {
-    return "Графік змінено. Було: "+oldText+". Стало: "+newText+".";
+  const same=(a,b)=>a.start===b.start&&a.end===b.end;
+  const removed=oldOff.filter(oldRange=>!newOff.some(newRange=>same(oldRange,newRange)));
+  const added=newOff.filter(newRange=>!oldOff.some(oldRange=>same(oldRange,newRange)));
+  if(removed.length&&added.length) {
+    return "Відключення:\nБуло: "+rangeText(removed)+".\nСтало: "+rangeText(added)+".";
   }
-  if(oldOff.length&&!newOff.length) {
-    return "Відключення скасовано: "+oldText+".";
+  if(removed.length) {
+    return "Відключення скасовано: "+rangeText(removed)+".";
   }
-  if(!oldOff.length&&newOff.length) {
-    return "Додано відключення: "+newText+".";
+  if(added.length) {
+    return "Додано відключення: "+rangeText(added)+".";
   }
-  return "Графік змінено.";
+  return "Графік відключень оновлено.";
 }
 async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
   await pushInit(env);
