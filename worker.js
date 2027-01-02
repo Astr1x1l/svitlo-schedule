@@ -301,7 +301,7 @@ function queueChangeText(oldPeriods,newPeriods) {
 }
 function sourceUpdateClock(value) {
   if(typeof value!=="string") return null;
-  const match=value.match(/(?:^|\\s)(\\d{1,2}):(\\d{2})(?:\\s|$)/);
+  const match=value.match(/(?:^|\s)(\d{1,2}):(\d{2})(?:\s|$)/);
   if(!match) return null;
   const hour=Number(match[1]),minute=Number(match[2]);
   if(hour>23||minute>59) return null;
