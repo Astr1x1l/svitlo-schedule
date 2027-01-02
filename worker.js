@@ -168,7 +168,7 @@ async function hkdfExpand(prk,info,length) {
   }
   return out.slice(0,length);
 }
-async function sendWebPush(env,sub,payload) {
+async function sendWebPush(env,sub,payload,ttlSeconds=60) {
   const privateKey=env.VAPID_PRIVATE_KEY;
   const publicKey=await vapidPublic(env);
   if(!privateKey||!publicKey) throw new Error("VAPID_NOT_CONFIGURED");
@@ -201,7 +201,7 @@ async function sendWebPush(env,sub,payload) {
   const body=new Uint8Array([...header,...cipher]);
   const response=await fetch(sub.endpoint,{method:"POST",headers:{
     "Authorization":"vapid t="+authJwt+", k="+publicKey,
-    "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":"86400"
+    "Content-Encoding":"aes128gcm","Content-Type":"application/octet-stream","TTL":String(Math.max(0,Math.floor(ttlSeconds)))
   },body});
   if(response.status===404||response.status===410) {
     await env.DB.prepare("DELETE FROM push_subscriptions WHERE endpoint=?").bind(sub.endpoint).run();
@@ -212,7 +212,7 @@ async function sendToQueue(env,queue,payload,setting) {
   for(const row of rows.results||[]) {
     let settings={}; try{settings=JSON.parse(row.settings_json||"{}")}catch{}
     if(settings.enabled===false || settings[setting]===false) continue;
-    try{await sendWebPush(env,row,payload)}catch(e){console.log("push failed",String(e))}
+    try{await sendWebPush(env,row,payload,60)}catch(e){console.log("push failed",String(e))}
   }
 }
 async function processNotifications(env) {
@@ -321,7 +321,7 @@ async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,
       const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
       if(seen)continue;
       await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
-      try{await sendWebPush(env,sub,{title,body:"Черга "+queue+". "+body+" Перегляньте актуальний графік.",tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+      try{await sendWebPush(env,sub,{title,body:"Черга "+queue+". "+body+" Перегляньте актуальний графік.",tag:key,url:"/"},3600)}catch(e){console.log("push failed",String(e))}
     }
   }
 }
@@ -491,7 +491,7 @@ export default {
         let settings={};try{settings=JSON.parse(sub.settings_json||"{}")}catch{}
         if(settings.enabled===false){skipped++;continue;}
         try {
-          await sendWebPush(env,sub,{title:"Світло — тестове сповіщення",body:"Чудово! Push-сповіщення працюють на цьому пристрої.",tag:"svitlo-push-test",url:"/"});
+          await sendWebPush(env,sub,{title:"Світло — тестове сповіщення",body:"Чудово! Push-сповіщення працюють на цьому пристрої.",tag:"svitlo-push-test",url:"/"},60);
           sent++;
         } catch(e) { failed++; console.log("test push failed",String(e)); }
       }
