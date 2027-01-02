@@ -290,22 +290,27 @@ function durationLabel(minutes) {
 function rangeText(ranges) { return ranges.map(p=>clockLabel(p.start)+"–"+clockLabel(p.end)).join(", "); }
 function queueChangeText(oldPeriods,newPeriods) {
   const oldOff=mergeRanges(oldPeriods),newOff=mergeRanges(newPeriods);
+  const oldDuration=minutesOf(oldPeriods),newDuration=minutesOf(newPeriods);
   const same=(a,b)=>a.start===b.start&&a.end===b.end;
   const removed=oldOff.filter(oldRange=>!newOff.some(newRange=>same(oldRange,newRange)));
   const added=newOff.filter(newRange=>!oldOff.some(oldRange=>same(oldRange,newRange)));
-  if(removed.length&&added.length) {
-    return "Відключення:\nБуло: "+rangeText(removed)+".\nСтало: "+rangeText(added)+".";
-  }
-  if(removed.length) {
-    return "Відключення скасовано: "+rangeText(removed)+".";
-  }
-  if(added.length) {
-    return "Додано відключення: "+rangeText(added)+".";
-  }
-  return "Графік відключень оновлено.";
+  if(newDuration<oldDuration) return "Тривалість відключень зменшено.";
+  if(newDuration>oldDuration) return "Тривалість відключень збільшено.";
+  if(removed.length&&added.length) return "Змінено час відключень.";
+  return "Графік відключень змінено.";
 }
-async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues) {
+function sourceUpdateClock(value) {
+  if(typeof value!=="string") return null;
+  const match=value.match(/(?:^|\\s)(\\d{1,2}):(\\d{2})(?:\\s|$)/);
+  if(!match) return null;
+  const hour=Number(match[1]),minute=Number(match[2]);
+  if(hour>23||minute>59) return null;
+  return String(hour).padStart(2,"0")+":"+String(minute).padStart(2,"0");
+}
+async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,newQueues,sourceUpdatedAt) {
   await pushInit(env);
+  const updateClock=sourceUpdateClock(sourceUpdatedAt);
+  const title=updateClock?"⚡ Графік оновлено о "+updateClock+"!":"⚡ Графік відключень оновлено!";
   for (const queue of changedQueues || []) {
     const rows=await env.DB.prepare("SELECT endpoint,queue,p256dh,auth,settings_json FROM push_subscriptions WHERE queue=?").bind(queue).all();
     const body=queueChangeText(previousQueues?.[queue],newQueues?.[queue]);
@@ -316,7 +321,7 @@ async function notifyScheduleChanged(env,date,hash,changedQueues,previousQueues,
       const seen=await env.DB.prepare("SELECT event_key FROM push_events WHERE event_key=?").bind(key).first();
       if(seen)continue;
       await env.DB.prepare("INSERT OR IGNORE INTO push_events(event_key,created_at) VALUES(?,?)").bind(key,new Date().toISOString()).run();
-      try{await sendWebPush(env,sub,{title:"⚡ Графік відключень оновлено!",body:"Черга "+queue+". "+body,tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
+      try{await sendWebPush(env,sub,{title,body:"Черга "+queue+". "+body+" Перегляньте актуальний графік.",tag:key,url:"/"})}catch(e){console.log("push failed",String(e))}
     }
   }
 }
@@ -348,7 +353,7 @@ async function storeDaily(env, parsed, checkedAt, hash) {
   let notificationWarning = null;
   if(changed) {
     try {
-      await notifyScheduleChanged(env,parsed.date,hash,changedQueues,previousQueues,parsed.queues);
+      await notifyScheduleChanged(env,parsed.date,hash,changedQueues,previousQueues,parsed.queues,parsed.sourceUpdatedAt);
     } catch(error) {
       // Schedule persistence must not fail because a best-effort push notification failed.
       notificationWarning = String(error).slice(0,500);
